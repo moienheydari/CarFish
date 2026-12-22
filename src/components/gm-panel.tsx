@@ -4,10 +4,7 @@ import { useCallback, useState } from "react";
 import { MessageCircle, Users } from "lucide-react";
 import Image from "next/image";
 import { ChatBox } from "@/components/chat-box";
-import {
-  markChatRead,
-  useUnreadChatCounts,
-} from "@/hooks/use-unread-chat-counts";
+import { useUnreadChatCounts } from "@/hooks/use-unread-chat-counts";
 import type { Chat, GamePhase, Profile, Round, Vote, VoteStatus } from "@/types/database";
 import { createClient } from "@/lib/supabase/browser";
 import { useRealtimeChannel } from "@/hooks/use-realtime-channel";
@@ -144,7 +141,6 @@ export function GmPanel({
     });
 
   function selectChat(chatId: string) {
-    void markChatRead(chatId);
     setSelectedChatId(chatId);
   }
 

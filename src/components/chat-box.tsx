@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { createClient } from "@/lib/supabase/browser";
 import { markChatRead } from "@/hooks/use-unread-chat-counts";
@@ -26,6 +26,12 @@ export function ChatBox({
   mentionableProfiles?: Profile[];
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
+  const [unreadWindow, setUnreadWindow] = useState<{
+    previousReadAt: string | null;
+    readAt: string;
+    unreadCount: number;
+  }>();
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [content, setContent] = useState("");
@@ -34,8 +40,11 @@ export function ChatBox({
   const [mentionContext, setMentionContext] = useState<{ start: number; end: number; query: string } | null>(null);
   const [highlightedMention, setHighlightedMention] = useState(0);
   const [status, setStatus] = useState<Chat["status"]>(chat?.status ?? "locked");
-  const endRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const readMarkChatIdRef = useRef<string | null>(null);
+  const initialScrollDoneRef = useRef(false);
+  const scrollAfterSendRef = useRef(false);
   const chatId = chat?.id;
   const mentionSuggestions = mentionContext
     ? (mentionableProfiles ?? [])
@@ -45,6 +54,19 @@ export function ChatBox({
       )
       .slice(0, 10) // the first 10 people
     : [];
+  const unreadMessageIds = messages.filter((message) => {
+    if (message.sender_id === currentUserId || !unreadWindow) return false;
+    const messageTime = new Date(message.created_at).getTime();
+    return (
+      messageTime <= new Date(unreadWindow.readAt).getTime() &&
+      (unreadWindow.previousReadAt === null ||
+        messageTime > new Date(unreadWindow.previousReadAt).getTime())
+    );
+  }).map((message) => message.id);
+  const firstUnreadMessageId =
+    unreadWindow && unreadWindow.unreadCount > unreadMessageIds.length
+      ? messages[0]?.id
+      : unreadMessageIds[0];
 
   useEffect(() => {
     if (!chatId || !canSend || status !== "open") return;
@@ -76,6 +98,7 @@ export function ChatBox({
     if (!response.ok) throw new Error(result.error ?? "Unable to load messages.");
     setMessages(result.messages as Message[]);
     setHasOlderMessages(Boolean(result.has_more));
+    setHistoryLoaded(true);
   }, [chatId]);
 
   const loadOlderMessages = useCallback(async () => {
@@ -159,8 +182,11 @@ export function ChatBox({
   });
 
   useEffect(() => {
-    if (!chatId) return;
-    void markChatRead(chatId);
+    if (!chatId || readMarkChatIdRef.current === chatId) return;
+    readMarkChatIdRef.current = chatId;
+    void markChatRead(chatId).then((window) => {
+      if (window) setUnreadWindow(window);
+    });
     queueMicrotask(() => {
       void loadHistory().catch((caughtError) => {
         setError(caughtError instanceof Error ? caughtError.message : "Unable to load messages.");
@@ -172,8 +198,20 @@ export function ChatBox({
   }, [chatId, currentUserId, loadHistory, loadStatus]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+    if (!historyLoaded || initialScrollDoneRef.current) return;
+    initialScrollDoneRef.current = true;
+    const container = messagesContainerRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [historyLoaded]);
+
+  useEffect(() => {
+    if (!scrollAfterSendRef.current) return;
+    scrollAfterSendRef.current = false;
+    const container = messagesContainerRef.current;
+    if (container) {
+      container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    }
+  }, [messages]);
 
   async function send(event: React.FormEvent) {
     event.preventDefault();
@@ -189,7 +227,9 @@ export function ChatBox({
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Could not send message.");
+      scrollAfterSendRef.current = true;
       setMessages((old) => mergeMessages(old, [result as Message]));
+      setUnreadWindow(undefined);
       setContent("");
       // Focus to Text Area after send:
       // window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -299,7 +339,10 @@ export function ChatBox({
           </button>
         )}
       </header>
-      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3">
+      <div
+        ref={messagesContainerRef}
+        className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3"
+      >
         {hasOlderMessages && messages.length < MAX_RETAINED_MESSAGES && (
           <button
             type="button"
@@ -321,46 +364,57 @@ export function ChatBox({
             });
 
             return (
-              <div
-                key={message.id}
-                className={`flex items-start gap-2 ${isFirstFromSender ? "mt-2" : ""}`}
-              >
-                {!isOwnMessage && (
-                  isFirstFromSender ? (
-                    message.sender?.profile_image_url ? (
-                      <Image
-                        src={message.sender.profile_image_url}
-                        alt=""
-                        width={50}
-                        height={50}
-                        unoptimized
-                        className="h-12 w-12 shrink-0 rounded-full object-cover"
-                      />
-                    ) : (
-                      <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[#2a0a0a] text-sm font-semibold text-[var(--accent)]">
-                        {(message.sender?.display_name || "?").slice(0, 1).toUpperCase()}
-                      </span>
-                    )
-                  ) : (
-                    <span className="w-10 shrink-0" aria-hidden />
-                  )
+              <Fragment key={message.id}>
+                {message.id === firstUnreadMessageId && (
+                  <div
+                    aria-label="Unread messages begin here"
+                    className="my-3 flex items-center gap-2 text-xs font-semibold text-[var(--accent)]"
+                  >
+                    <span className="h-px flex-1 bg-[var(--accent)]/50" />
+                    <span>Unread ↓</span>
+                    <span className="h-px flex-1 bg-[var(--accent)]/50" />
+                  </div>
                 )}
-                <div className={isOwnMessage ? "min-w-0 flex-1 text-right" : "min-w-0 flex-1"}>
-                  {isFirstFromSender && (
-                    <p className={`text-[16px] text-[var(--accent)] ${isOwnMessage ? "text-right" : ""}`}>
-                      {message.sender?.display_name || "participant"}
-                    </p>
+                <div
+                  className={`flex items-start gap-2 ${isFirstFromSender ? "mt-2" : ""}`}
+                >
+                  {!isOwnMessage && (
+                    isFirstFromSender ? (
+                      message.sender?.profile_image_url ? (
+                        <Image
+                          src={message.sender.profile_image_url}
+                          alt=""
+                          width={50}
+                          height={50}
+                          unoptimized
+                          className="h-12 w-12 shrink-0 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-[#2a0a0a] text-sm font-semibold text-[var(--accent)]">
+                          {(message.sender?.display_name || "?").slice(0, 1).toUpperCase()}
+                        </span>
+                      )
+                    ) : (
+                      <span className="w-10 shrink-0" aria-hidden />
+                    )
                   )}
-                  <div className={`flex items-baseline gap-1 ${isOwnMessage ? "justify-end" : ""}`}>
-                    <span className="text-[9px] text-[var(--muted)]">{timestamp}</span>
-                    <p
-                      className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-2 py-1 text-sm ${isOwnMessage ? "rounded-tr-sm bg-[#770404] text-[#f8eaea]" : "rounded-tl-sm bg-[#2a0a0a]"}`}
-                    >
-                      {renderMessageContent(message.content)}
-                    </p>
+                  <div className={isOwnMessage ? "min-w-0 flex-1 text-right" : "min-w-0 flex-1"}>
+                    {isFirstFromSender && (
+                      <p className={`text-[16px] text-[var(--accent)] ${isOwnMessage ? "text-right" : ""}`}>
+                        {message.sender?.display_name || "participant"}
+                      </p>
+                    )}
+                    <div className={`flex items-baseline gap-1 ${isOwnMessage ? "justify-end" : ""}`}>
+                      <span className="text-[9px] text-[var(--muted)]">{timestamp}</span>
+                      <p
+                        className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-2 py-1 text-sm ${isOwnMessage ? "rounded-tr-sm bg-[#770404] text-[#f8eaea]" : "rounded-tl-sm bg-[#2a0a0a]"}`}
+                      >
+                        {renderMessageContent(message.content)}
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </Fragment>
             );
           })
           : (
@@ -368,7 +422,6 @@ export function ChatBox({
               {status === "open" ? "No messages yet." : "This chat is closed to players."}
             </div>
           )}
-        <div ref={endRef} />
       </div>
       {error && (
         <p role="alert" className="border-t border-[var(--line)] px-3 py-1 text-xs text-rose-300">

@@ -8,8 +8,14 @@ import type { Chat } from "@/types/database";
 
 const READ_EVENT = "chat-read";
 
+type ChatReadWindow = {
+  previousReadAt: string | null;
+  readAt: string;
+  unreadCount: number;
+};
+
 export async function markChatRead(chatId: string) {
-  const { error } = await createClient().rpc("mark_chat_read", {
+  const { data, error } = await createClient().rpc("mark_chat_read", {
     p_chat_id: chatId,
   });
   if (error) {
@@ -18,8 +24,27 @@ export async function markChatRead(chatId: string) {
       code: error.code,
       message: error.message,
     });
+    return undefined;
+  }
+  const readState = Array.isArray(data)
+    ? (data[0] as {
+      previous_read_at: string | null;
+      read_at: string;
+      unread_count: number | string;
+    } | undefined)
+    : undefined;
+  if (!readState) {
+    console.error("Could not read the chat read marker after updating it.", {
+      chatId,
+    });
+    return undefined;
   }
   window.dispatchEvent(new CustomEvent(READ_EVENT, { detail: chatId }));
+  return {
+    previousReadAt: readState.previous_read_at,
+    readAt: readState.read_at,
+    unreadCount: Number(readState.unread_count),
+  } satisfies ChatReadWindow;
 }
 
 export function useUnreadChatCounts(
@@ -28,6 +53,8 @@ export function useUnreadChatCounts(
   onNewUnread?: (chatId: string) => void,
 ) {
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const loadIdRef = useRef(0);
+  const activityVersionsRef = useRef<Record<string, number>>({});
   const chatIdsKey = chats.map((chat) => chat.id).join(",");
   const chatIds = useMemo(
     () => (chatIdsKey ? chatIdsKey.split(",") : []),
@@ -44,6 +71,8 @@ export function useUnreadChatCounts(
   }, [onNewUnread]);
 
   const loadCounts = useCallback(async () => {
+    const loadId = ++loadIdRef.current;
+    const activityVersionsAtStart = { ...activityVersionsRef.current };
     if (!chatIds.length) {
       setCounts({});
       return;
@@ -58,13 +87,22 @@ export function useUnreadChatCounts(
       });
       return;
     }
+    if (loadId !== loadIdRef.current) return;
+
     const nextCounts = Object.fromEntries(
       ((data ?? []) as { chat_id: string; unread_count: number | string }[]).map(
         (entry) => [entry.chat_id, Number(entry.unread_count)],
       ),
     );
-    setCounts(
-      Object.fromEntries(chatIds.map((chatId) => [chatId, nextCounts[chatId] ?? 0])),
+    setCounts((current) =>
+      Object.fromEntries(
+        chatIds.map((chatId) => [
+          chatId,
+          activityVersionsRef.current[chatId] !== activityVersionsAtStart[chatId]
+            ? current[chatId] ?? 0
+            : nextCounts[chatId] ?? 0,
+        ]),
+      ),
     );
   }, [chatIds]);
 
@@ -81,6 +119,8 @@ export function useUnreadChatCounts(
               payload.new.sender_id === currentUserId
             )
               return;
+            activityVersionsRef.current[chatId] =
+              (activityVersionsRef.current[chatId] ?? 0) + 1;
             setCounts((old) => ({
               ...old,
               [chatId]: (old[chatId] ?? 0) + 1,
@@ -100,8 +140,11 @@ export function useUnreadChatCounts(
 
     function handleRead(event: Event) {
       const chatId = (event as CustomEvent<string>).detail;
-      if (chatIdSet.has(chatId))
+      if (chatIdSet.has(chatId)) {
+        activityVersionsRef.current[chatId] =
+          (activityVersionsRef.current[chatId] ?? 0) + 1;
         setCounts((old) => ({ ...old, [chatId]: 0 }));
+      }
     }
     window.addEventListener(READ_EVENT, handleRead);
 

@@ -5,10 +5,7 @@ import { MessageCircle, UserRound } from "lucide-react";
 import Image from "next/image";
 import { ChatBox } from "@/components/chat-box";
 import { ProfileButton } from "@/components/profile-modal";
-import {
-  useUnreadChatCounts,
-  markChatRead,
-} from "@/hooks/use-unread-chat-counts";
+import { useUnreadChatCounts } from "@/hooks/use-unread-chat-counts";
 import type { Chat, Profile } from "@/types/database";
 import { createClient } from "@/lib/supabase/browser";
 import { useRealtimeChannel } from "@/hooks/use-realtime-channel";
@@ -148,7 +145,6 @@ export function PlayerPanel({
   });
 
   function selectChat(chatId: string) {
-    void markChatRead(chatId);
     setSelectedChatId(chatId);
   }
 
