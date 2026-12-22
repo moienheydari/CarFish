@@ -245,8 +245,13 @@ export function GmPanel({
   return (
     <section className="mt-1">
       <div className="mb-1 rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-3">
-        <div className="flex items-center justify-between gap-1">
-          <h3 className="font-semibold">Vote review</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2">
+            <h3 className="font-semibold">Vote review</h3>
+            <span className="text-xs font-normal text-[var(--muted)]">
+              Game code: {gameCode}
+            </span>
+          </div>
           {visibleVotes.length > 0 && (
             <button
               type="button"

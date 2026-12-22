@@ -20,7 +20,7 @@ export function GameCreateModal({
   const [hasDecoy, setHasDecoy] = useState(false);
   const [correctScore, setCorrectScore] = useState(3);
   const [existScore, setExistScore] = useState(1);
-  const [allowPrivateChats, setAllowPrivateChats] = useState(true);
+  const [allowPrivateChats, setAllowPrivateChats] = useState(false);
   const [decoyScore, setDecoyScore] = useState(3);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -148,7 +148,7 @@ export function GameCreateModal({
             onChange={(event) => setAllowPrivateChats(event.target.checked)}
             disabled={busy}
           />
-          Allow players to create private chats
+          Allow private chats creation from Beginning
         </label>
         {hasDecoy && (
           <label className="mt-4 block text-sm">
