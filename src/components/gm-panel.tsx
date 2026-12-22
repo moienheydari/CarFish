@@ -139,6 +139,37 @@ export function GmPanel({
       if (left.status !== "pending" && right.status === "pending") return 1;
       return new Date(left.created_at).getTime() - new Date(right.created_at).getTime();
     });
+  const activeRoundVotes =
+    phase === "vote_phase"
+      ? reviewedVotes.filter(
+          (vote) => vote.round_id === roundId && vote.status !== "unlocked",
+        )
+      : [];
+  const completedPlayerIds = new Set(
+    players
+      .filter((player) => {
+        const lockedVotes = activeRoundVotes.filter(
+          (vote) => vote.voter_id === player.id,
+        );
+        if (player.is_decoy) {
+          return lockedVotes.some(
+            (vote) => vote.vote_kind === "decoy_favorite",
+          );
+        }
+
+        const targets = players.filter((target) => target.id !== player.id);
+        return (
+          targets.length > 0 &&
+          targets.every((target) =>
+            lockedVotes.some(
+              (vote) =>
+                vote.vote_kind === "guess" && vote.target_id === target.id,
+            ),
+          )
+        );
+      })
+      .map((player) => player.id),
+  );
 
   function selectChat(chatId: string) {
     setSelectedChatId(chatId);
@@ -381,31 +412,48 @@ export function GmPanel({
             <Users size={16} /> Players ({players.length})
           </div>
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-            {players.map((player) => (
-              <div key={player.id} className="flex items-center gap-2 rounded-xl p-1.5">
-                <Avatar profile={player} />
-                <div className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">
-                    {player.display_name || "Unnamed player"}
-                  </span>
-                  <span className="block truncate text-xs text-[var(--muted)]">
-                    Real: {player.real_name || "Not provided"}
-                  </span>
-                  {player.is_decoy ? (
-                    <span className="mt-0.5 block text-xs font-semibold text-[var(--accent)]">
-                      Decoy
-                    </span>
-                  ) : (
-                    <div className="mt-0.5 flex gap-2 text-xs">
-                      <span>Total: {player.score}</span>
-                      <span className="text-[var(--accent)]">
-                        Current: {player.current_score}
+            {players.map((player) => {
+              const isDone = completedPlayerIds.has(player.id);
+              return (
+                <div
+                  key={player.id}
+                  className={`flex min-w-0 items-center gap-2 rounded-xl border p-1.5 transition-colors ${isDone ? "border-emerald-800/80 bg-emerald-950/30" : "border-transparent"}`}
+                >
+                  <div className="shrink-0">
+                    <Avatar profile={player} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={`min-w-0 flex-1 truncate text-sm font-medium leading-5 ${isDone ? "text-emerald-300" : ""}`}
+                      >
+                        {player.display_name || "Unnamed player"}
                       </span>
+                      {isDone && (
+                        <span className="shrink-0 rounded-full bg-emerald-900 px-1.5 py-0.5 text-[10px] font-semibold leading-4 text-emerald-200">
+                          Done
+                        </span>
+                      )}
                     </div>
-                  )}
+                    <span className="block truncate text-xs text-[var(--muted)]">
+                      Real: {player.real_name || "Not provided"}
+                    </span>
+                    {player.is_decoy ? (
+                      <span className="mt-0.5 block text-xs font-semibold text-[var(--accent)]">
+                        Decoy
+                      </span>
+                    ) : (
+                      <div className="mt-0.5 flex gap-2 text-xs">
+                        <span>Total: {player.score}</span>
+                        <span className="text-[var(--accent)]">
+                          Current: {player.current_score}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
             {!players.length && (
               <p className="text-sm text-[var(--muted)]">No players yet.</p>
             )}
