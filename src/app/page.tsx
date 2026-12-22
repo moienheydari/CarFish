@@ -22,9 +22,15 @@ export default async function Home() {
           <div className="mt-9 flex flex-wrap gap-3">
             <Link
               href={user ? "/dashboard" : "/login"}
-              className="rounded-full bg-[var(--accent)] px-6 py-3 font-semibold text-[#050505] transition hover:bg-white"
+              className="rounded-full bg-[var(--accent)] px-6 py-3 font-semibold text-[#050505] transition hover:bg-red-800 hover:text-white"
             >
-              Let's Play!
+              Let&apos;s Play!
+            </Link>
+            <Link
+              href="/how-to-play"
+              className="rounded-full border border-[var(--line)] px-6 py-3 font-semibold transition hover:border-[var(--accent)] hover:bg-[#2a0a0a]"
+            >
+              How to Play
             </Link>
           </div>
         </section>

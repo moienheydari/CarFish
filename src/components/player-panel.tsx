@@ -306,7 +306,7 @@ export function PlayerPanel({
                     <span className="min-w-0 flex-1 truncate text-m">
                       {player.display_name || "Unnamed player"}
                     </span>
-                    <span className="shrink-0 text-xs text-[var(--accent)]">
+                    <span className="shrink-0 text-m text-[var(--accent)]">
                       {busyPlayerId === player.id
                         ? "Opening..."
                         : hasPrivateChat(player.id)
