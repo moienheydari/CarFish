@@ -8,6 +8,7 @@ drop table if exists public.votes cascade;
 drop table if exists public.room_members cascade;
 drop table if exists public.chat_members cascade;
 drop table if exists public.rooms cascade;
+drop table if exists public.chat_read_states cascade;
 drop table if exists public.chats cascade;
 drop table if exists public.profiles cascade;
 drop table if exists public.games cascade;

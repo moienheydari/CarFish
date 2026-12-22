@@ -49,11 +49,21 @@ export async function PATCH(
       p_phase: parsed.data,
     })
     .single();
-  if (error || !game)
-    return NextResponse.json(
-      { error: "Could not update game phase." },
-      { status: 500 },
+  if (error || !game) {
+    const hasPendingGuesses = error?.message.includes(
+      "Pending identity guesses must be reviewed before ending the round.",
     );
+    if (error)
+      console.error("Could not update game phase:", error.code, error.message);
+    return NextResponse.json(
+      {
+        error: hasPendingGuesses
+          ? "Review all locked identity guesses before ending the round."
+          : "Could not update game phase.",
+      },
+      { status: hasPendingGuesses ? 409 : 500 },
+    );
+  }
   if (typeof body.allow_private_chats === "boolean") {
     const { error: settingsError } = await supabase
       .from("games")

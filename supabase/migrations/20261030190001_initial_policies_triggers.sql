@@ -307,6 +307,16 @@ begin
     if active_round.id is null then
       raise exception 'No active round is available to finalize';
     end if;
+    if exists (
+      select 1
+      from public.votes vote
+      where vote.round_id = active_round.id
+        and vote.vote_kind = 'guess'
+        and vote.status = 'pending'
+    ) then
+      raise exception 'Pending identity guesses must be reviewed before ending the round.';
+    end if;
+
     insert into public.round_scores (round_id, user_id, points)
     select
       active_round.id,
@@ -354,14 +364,16 @@ begin
         finalized_at = now()
     where id = active_round.id;
 
-    select coalesce(max(round_number), 0) + 1
-      into next_round_number
-    from public.rounds
-    where game_code = p_game_code;
+    if p_phase = 'chat_phase' then
+      select coalesce(max(round_number), 0) + 1
+        into next_round_number
+      from public.rounds
+      where game_code = p_game_code;
 
-    insert into public.rounds (game_code, round_number)
-    values (p_game_code, next_round_number)
-    returning * into active_round;
+      insert into public.rounds (game_code, round_number)
+      values (p_game_code, next_round_number)
+      returning * into active_round;
+    end if;
 
     update public.games
     set decoy_favorite_id = favorite_target_id
@@ -406,7 +418,8 @@ begin
     returning * into active_round;
   end if;
 
-  if p_phase = 'vote_phase' then
+  if p_phase = 'vote_phase'
+     and game_row.phase <> 'vote_phase' then
     select * into active_round
     from public.rounds
     where game_code = p_game_code
@@ -533,7 +546,7 @@ as $$
 declare
   deleted_games integer;
   cleanup_delay interval := interval '45 minutes';
-  active_cleanup_delay interval := interval '2 hours';
+  active_cleanup_delay interval := interval '24 hours';
   eligible_game_codes varchar(4)[];
 begin
   select coalesce(array_agg(game.game_code), array[]::varchar(4)[])
@@ -652,46 +665,6 @@ to authenticated
 using (user_id = (select auth.uid()))
 with check (user_id = (select auth.uid()));
 
-create or replace function public.mark_chat_read(p_chat_id uuid)
-returns void
-language sql
-security invoker
-set search_path = public
-as $$
-  update public.chat_members
-  set last_read_at = now()
-  where chat_id = p_chat_id
-    and user_id = (select auth.uid());
-$$;
-
-create or replace function public.get_unread_chat_counts(p_chat_ids uuid[])
-returns table(chat_id uuid, unread_count bigint)
-language sql
-stable
-security invoker
-set search_path = public
-as $$
-  select
-    membership.chat_id,
-    count(message.id)::bigint
-  from public.chat_members membership
-  left join public.messages message
-    on message.chat_id = membership.chat_id
-   and message.sender_id <> (select auth.uid())
-   and (
-     membership.last_read_at is null
-     or message.created_at > membership.last_read_at
-   )
-  where membership.user_id = (select auth.uid())
-    and membership.chat_id = any(p_chat_ids)
-  group by membership.chat_id;
-$$;
-
-revoke execute on function public.mark_chat_read(uuid) from public;
-grant execute on function public.mark_chat_read(uuid) to authenticated;
-revoke execute on function public.get_unread_chat_counts(uuid[]) from public;
-grant execute on function public.get_unread_chat_counts(uuid[]) to authenticated;
-
 create or replace function public.get_or_create_private_chat(
   p_game_code varchar(4),
   p_recipient_id uuid
@@ -777,8 +750,11 @@ begin
     where game_code = upper(p_game_code)
       and chat_type = 'private'
       and private_participant_one_id = participant_one_id
-      and private_participant_two_id = participant_two_id
-    for update;
+      and private_participant_two_id = participant_two_id;
+    if chat_row.id is null then
+      raise exception 'Could not retrieve the existing private chat.';
+    end if;
+    return chat_row;
   end if;
 
   insert into public.chat_members (chat_id, user_id)
@@ -1121,3 +1097,267 @@ begin
   end if;
 end;
 $$;
+
+create table if not exists public.chat_read_states (
+  chat_id uuid not null references public.chats(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  last_read_at timestamptz,
+  primary key (chat_id, user_id)
+);
+
+create index if not exists chat_read_states_user_id_idx
+  on public.chat_read_states (user_id);
+
+alter table public.chat_read_states enable row level security;
+revoke all on table public.chat_read_states from anon, authenticated;
+grant select, insert, update on table public.chat_read_states to authenticated;
+
+drop policy if exists "Users read their own chat read states"
+on public.chat_read_states;
+create policy "Users read their own chat read states"
+on public.chat_read_states
+for select
+to authenticated
+using (user_id = (select auth.uid()));
+
+drop policy if exists "Users create their own accessible chat read states"
+on public.chat_read_states;
+create policy "Users create their own accessible chat read states"
+on public.chat_read_states
+for insert
+to authenticated
+with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1
+    from public.chats chat
+    join public.profiles viewer on viewer.id = (select auth.uid())
+    where chat.id = chat_read_states.chat_id
+      and chat.game_code = viewer.game_code
+      and (
+        viewer.is_gm
+        or chat.chat_type = 'public'
+        or exists (
+          select 1
+          from public.chat_members membership
+          where membership.chat_id = chat.id
+            and membership.user_id = (select auth.uid())
+        )
+      )
+  )
+);
+
+drop policy if exists "Users update their own accessible chat read states"
+on public.chat_read_states;
+create policy "Users update their own accessible chat read states"
+on public.chat_read_states
+for update
+to authenticated
+using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1
+    from public.chats chat
+    join public.profiles viewer on viewer.id = (select auth.uid())
+    where chat.id = chat_read_states.chat_id
+      and chat.game_code = viewer.game_code
+      and (
+        viewer.is_gm
+        or chat.chat_type = 'public'
+        or exists (
+          select 1
+          from public.chat_members membership
+          where membership.chat_id = chat.id
+            and membership.user_id = (select auth.uid())
+        )
+      )
+  )
+)
+with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1
+    from public.chats chat
+    join public.profiles viewer on viewer.id = (select auth.uid())
+    where chat.id = chat_read_states.chat_id
+      and chat.game_code = viewer.game_code
+      and (
+        viewer.is_gm
+        or chat.chat_type = 'public'
+        or exists (
+          select 1
+          from public.chat_members membership
+          where membership.chat_id = chat.id
+            and membership.user_id = (select auth.uid())
+        )
+      )
+  )
+);
+
+insert into public.chat_read_states (chat_id, user_id, last_read_at)
+select
+  chat.id,
+  viewer.id,
+  case
+    when chat.chat_type = 'public' then now()
+    when membership.chat_id is not null then membership.last_read_at
+    else now()
+  end
+from public.chats chat
+join public.profiles viewer on viewer.game_code = chat.game_code
+left join public.chat_members membership
+  on membership.chat_id = chat.id
+ and membership.user_id = viewer.id
+where viewer.is_gm
+   or chat.chat_type = 'public'
+   or membership.user_id is not null
+on conflict (chat_id, user_id) do nothing;
+
+create or replace function public.initialize_public_chat_read_state()
+returns trigger
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if new.game_code is not null
+     and new.game_code is distinct from old.game_code then
+    insert into public.chat_read_states (chat_id, user_id, last_read_at)
+    select chat.id, new.id, now()
+    from public.chats chat
+    where chat.game_code = new.game_code
+      and chat.chat_type = 'public'
+    on conflict (chat_id, user_id) do nothing;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists profiles_initialize_public_chat_read_state
+on public.profiles;
+create trigger profiles_initialize_public_chat_read_state
+after update of game_code on public.profiles
+for each row
+execute function public.initialize_public_chat_read_state();
+
+drop function if exists public.mark_chat_read(uuid);
+create function public.mark_chat_read(p_chat_id uuid)
+returns table(
+  previous_read_at timestamptz,
+  read_at timestamptz,
+  unread_count bigint
+)
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  v_previous_read_at timestamptz;
+  v_read_at timestamptz := now();
+  v_unread_count bigint;
+begin
+  select case
+    when read_state.chat_id is not null then read_state.last_read_at
+    when membership.chat_id is not null then membership.last_read_at
+    else chat.created_at
+  end
+  into v_previous_read_at
+  from public.chats chat
+  join public.profiles viewer on viewer.id = (select auth.uid())
+  left join public.chat_members membership
+    on membership.chat_id = chat.id
+   and membership.user_id = viewer.id
+  left join public.chat_read_states read_state
+    on read_state.chat_id = chat.id
+   and read_state.user_id = viewer.id
+  where chat.id = p_chat_id
+    and chat.game_code = viewer.game_code
+    and (
+      viewer.is_gm
+      or chat.chat_type = 'public'
+      or membership.user_id is not null
+    );
+
+  if not found then
+    raise exception 'Chat is not accessible.';
+  end if;
+
+  select count(*)::bigint
+  into v_unread_count
+  from public.messages message
+  where message.chat_id = p_chat_id
+    and message.sender_id <> (select auth.uid())
+    and (
+      v_previous_read_at is null
+      or message.created_at > v_previous_read_at
+    )
+    and message.created_at <= v_read_at;
+
+  insert into public.chat_read_states (chat_id, user_id, last_read_at)
+  values (p_chat_id, (select auth.uid()), v_read_at)
+  on conflict (chat_id, user_id)
+  do update set last_read_at = greatest(
+    chat_read_states.last_read_at,
+    excluded.last_read_at
+  );
+
+  return query select v_previous_read_at, v_read_at, v_unread_count;
+end;
+$$;
+
+drop function if exists public.get_unread_chat_counts(uuid[]);
+create function public.get_unread_chat_counts(p_chat_ids uuid[])
+returns table(
+  chat_id uuid,
+  unread_count bigint,
+  last_read_at timestamptz
+)
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with visible_chats as (
+    select
+      chat.id,
+      case
+        when read_state.chat_id is not null then read_state.last_read_at
+        when membership.chat_id is not null then membership.last_read_at
+        else chat.created_at
+      end as last_read_at
+    from public.chats chat
+    join public.profiles viewer on viewer.id = (select auth.uid())
+    left join public.chat_members membership
+      on membership.chat_id = chat.id
+     and membership.user_id = viewer.id
+    left join public.chat_read_states read_state
+      on read_state.chat_id = chat.id
+     and read_state.user_id = viewer.id
+    where chat.id = any(p_chat_ids)
+      and chat.game_code = viewer.game_code
+      and (
+        viewer.is_gm
+        or chat.chat_type = 'public'
+        or membership.user_id is not null
+      )
+  )
+  select
+    visible_chat.id,
+    count(message.id)::bigint,
+    visible_chat.last_read_at
+  from visible_chats visible_chat
+  left join public.messages message
+    on message.chat_id = visible_chat.id
+   and message.sender_id <> (select auth.uid())
+   and (
+     visible_chat.last_read_at is null
+     or message.created_at > visible_chat.last_read_at
+   )
+  group by visible_chat.id, visible_chat.last_read_at;
+$$;
+
+revoke execute on function public.mark_chat_read(uuid) from public;
+grant execute on function public.mark_chat_read(uuid) to authenticated;
+revoke execute on function public.get_unread_chat_counts(uuid[]) from public;
+grant execute on function public.get_unread_chat_counts(uuid[]) to authenticated;

@@ -11,7 +11,7 @@ const tabs = [
 ] as const;
 
 type GuideTab = (typeof tabs)[number]["id"];
-const warningSeconds = 20;
+const warningSeconds = 10;
 
 function SectionHeading({
   title,
@@ -452,11 +452,10 @@ export default function HowToPlayPage() {
             aria-selected={activeTab === tab.id}
             aria-controls="guide-panel"
             onClick={() => setActiveTab(tab.id)}
-            className={`shrink-0 cursor-pointer border-b-2 px-4 py-3 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
-              activeTab === tab.id
+            className={`shrink-0 cursor-pointer border-b-2 px-4 py-3 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${activeTab === tab.id
                 ? "border-[var(--accent)] text-white"
                 : "border-transparent text-[var(--muted)] hover:text-white"
-            }`}
+              }`}
           >
             {tab.label}
           </button>
