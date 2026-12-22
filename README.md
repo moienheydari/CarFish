@@ -1,6 +1,6 @@
 # CarFish
 
-CarFish is a real-time social deduction game inspired by [GameChanger](https://www.youtube.com/@GameChangerShow). Create or join a game, meet the other players, chat in the arena, and use the round-based voting system to identify the decoy.
+CarFish is a real-time social deduction game inspired by [GameChanger](https://www.youtube.com/@dropout). Create or join a game, meet the other players, chat in the arena, and use the round-based voting system to identify the decoy.
 
 ## Play online
 
