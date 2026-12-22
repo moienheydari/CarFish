@@ -9,6 +9,7 @@ import type { RealtimeChannel } from "@supabase/supabase-js";
 import type { Chat, Message, Profile } from "@/types/database";
 
 const MAX_RETAINED_MESSAGES = 200;
+const MAX_TEXTAREA_HEIGHT = 128;
 
 export function ChatBox({
   chat,
@@ -213,6 +214,17 @@ export function ChatBox({
     }
   }, [messages]);
 
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+
+    textarea.style.height = "auto";
+    const scrollHeight = textarea.scrollHeight;
+    textarea.style.height = `${Math.min(scrollHeight, MAX_TEXTAREA_HEIGHT)}px`;
+    textarea.style.overflowY =
+      scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
+  }, [content]);
+
   async function send(event: React.FormEvent) {
     event.preventDefault();
     if (!chat || !content.trim() || busy || (!canSendWhenClosed && status !== "open") || !canSend)
@@ -407,7 +419,8 @@ export function ChatBox({
                     <div className={`flex items-baseline gap-1 ${isOwnMessage ? "justify-end" : ""}`}>
                       <span className="text-[9px] text-[var(--muted)]">{timestamp}</span>
                       <p
-                        className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-2 py-1 text-sm ${isOwnMessage ? "rounded-tr-sm bg-[#770404] text-[#f8eaea]" : "rounded-tl-sm bg-[#2a0a0a]"}`}
+                        dir="auto"
+                        className={`inline-block max-w-[85%] whitespace-pre-wrap rounded-xl px-2 py-1 text-start text-sm ${isOwnMessage ? "rounded-tr-sm bg-[#770404] text-[#f8eaea]" : "rounded-tl-sm bg-[#2a0a0a]"}`}
                       >
                         {renderMessageContent(message.content)}
                       </p>
@@ -457,6 +470,7 @@ export function ChatBox({
               )}
               <textarea
                 ref={inputRef}
+                dir="auto"
                 value={content}
                 onChange={(event) => {
                   setContent(event.target.value);
@@ -490,7 +504,7 @@ export function ChatBox({
                 maxLength={500}
                 rows={1}
                 placeholder="Write a message..."
-                className="h-9 w-full resize-none rounded-lg border border-[var(--line)] bg-[#050505] px-3 py-1 text-sm outline-none focus:border-[var(--accent)]"
+                className="min-h-9 max-h-32 w-full resize-none overflow-y-hidden rounded-lg border border-[var(--line)] bg-[#050505] px-3 py-1 text-sm outline-none focus:border-[var(--accent)]"
               />
             </div>
             <button
