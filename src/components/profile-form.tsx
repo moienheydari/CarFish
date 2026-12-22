@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/browser";
 import { GameCreateModal } from "@/components/game-create-modal";
 
 const MAX_PROFILE_IMAGE_SIZE = 5 * 1024 * 1024;
+const MAX_BIO_LENGTH = 280;
 const PROFILE_IMAGE_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -316,10 +317,18 @@ export function ProfileForm({ profile }: { profile: Profile | null }) {
         <textarea
           value={values.bio}
           onChange={(e) => setValues({ ...values, bio: e.target.value })}
-          maxLength={280}
+          maxLength={MAX_BIO_LENGTH}
           rows={4}
+          aria-describedby="bio-character-limit"
           className="mt-2 w-full resize-none rounded-xl border border-[var(--line)] bg-[#050505] px-4 py-3 outline-none focus:border-[var(--accent)]"
         />
+        <span
+          id="bio-character-limit"
+          className="mt-1 flex justify-between text-xs font-normal text-[var(--muted)]"
+        >
+          <span>Maximum {MAX_BIO_LENGTH} characters</span>
+          <span>{values.bio.length}/{MAX_BIO_LENGTH}</span>
+        </span>
       </label>
       <div className="flex items-center gap-4">
         {error && (
